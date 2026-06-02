@@ -1,5 +1,16 @@
 import json
+import sys
 from types import SimpleNamespace
+
+
+_endpoint_resolver = sys.modules.get("src.endpoint_resolver")
+if _endpoint_resolver is not None and not getattr(_endpoint_resolver, "__dict__", {}).get("__file__"):
+    sys.modules.pop("src.endpoint_resolver", None)
+    sys.modules.pop("routes.model_routes", None)
+    sys.modules.pop("routes.chat_routes", None)
+    _src_pkg = sys.modules.get("src")
+    if _src_pkg is not None and hasattr(_src_pkg, "endpoint_resolver"):
+        delattr(_src_pkg, "endpoint_resolver")
 
 from routes import chat_routes
 

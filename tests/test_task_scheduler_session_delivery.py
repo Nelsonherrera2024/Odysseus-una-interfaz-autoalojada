@@ -1,5 +1,7 @@
 """Regression tests for task-result delivery into chat sessions (issue #326)."""
 import asyncio
+import importlib
+import sys
 import types as _types
 
 import pytest
@@ -11,7 +13,7 @@ if not isinstance(sqlalchemy, _types.ModuleType):
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from core.database import Base, Session as DbSession
+from core.database import Base, Session as DbSession, ChatMessage as DbChatMessage, CrewMember as DbCrewMember
 from src.task_scheduler import TaskScheduler
 
 # TEMPORARY ISOLATION WORKAROUND — remove once test_null_owner_gates.py is
@@ -25,6 +27,24 @@ from src.task_scheduler import TaskScheduler
 # Full-suite after this PR:            1 failed, 495 passed, 1 skipped
 if type(Base).__name__ == "MagicMock":
     pytest.skip("core.database is stubbed — run this file in isolation", allow_module_level=True)
+
+
+def _restore_real_core_database():
+    mod = sys.modules.get("core.database")
+    if mod is not None and getattr(mod, "__dict__", {}).get("__file__"):
+        core_db = mod
+    else:
+        sys.modules.pop("core.database", None)
+        core_pkg = sys.modules.get("core")
+        if core_pkg is not None and hasattr(core_pkg, "database"):
+            delattr(core_pkg, "database")
+        try:
+            core_db = importlib.import_module("core.database")
+        except Exception as exc:
+            pytest.skip(f"core.database unavailable: {exc}")
+    core_db.Session = DbSession
+    core_db.ChatMessage = DbChatMessage
+    core_db.CrewMember = DbCrewMember
 
 
 def _make_db():
@@ -51,6 +71,7 @@ def test_session_delivery_survives_empty_database():
     """On a fresh/wiped database there is no session to inherit endpoint/model
     from, so _resolve_defaults returns None. The delivery must still persist a
     session instead of crashing on the NOT NULL constraint (issue #326)."""
+    _restore_real_core_database()
     db = _make_db()
     scheduler = TaskScheduler.__new__(TaskScheduler)
     scheduler._session_manager = None

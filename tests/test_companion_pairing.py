@@ -47,7 +47,36 @@ class _DBStub(types.ModuleType):
 _db = _DBStub("core.database")
 _db.get_db_session = _get_db_session
 _db.ApiToken = _ApiToken
-sys.modules["core.database"] = _db  # overwrite any minimal stub from a sibling test
+_PREV_CORE_DATABASE = sys.modules.get("core.database")
+_PREV_CORE_DATABASE_PRESENT = "core.database" in sys.modules
+_core_pkg = sys.modules.get("core")
+_PREV_CORE_DATABASE_ATTR = getattr(_core_pkg, "database", None) if _core_pkg is not None else None
+_PREV_CORE_DATABASE_ATTR_PRESENT = _core_pkg is not None and hasattr(_core_pkg, "database")
+_PREV_ENDPOINT_RESOLVER = sys.modules.get("src.endpoint_resolver")
+_PREV_ENDPOINT_RESOLVER_PRESENT = "src.endpoint_resolver" in sys.modules
+
+
+def _install_db_stub():
+    sys.modules["core.database"] = _db  # overwrite any minimal stub from a sibling test
+    core_pkg = sys.modules.get("core")
+    if core_pkg is not None:
+        setattr(core_pkg, "database", _db)
+
+
+def _restore_db_stub():
+    if _PREV_CORE_DATABASE_PRESENT:
+        sys.modules["core.database"] = _PREV_CORE_DATABASE
+    else:
+        sys.modules.pop("core.database", None)
+    core_pkg = sys.modules.get("core")
+    if core_pkg is not None and getattr(core_pkg, "database", None) is _db:
+        if _PREV_CORE_DATABASE_ATTR_PRESENT:
+            setattr(core_pkg, "database", _PREV_CORE_DATABASE_ATTR)
+        else:
+            delattr(core_pkg, "database")
+
+
+_install_db_stub()
 
 for _name, _attrs in {
     "core.auth": {"AuthManager": MagicMock()},
@@ -66,11 +95,30 @@ import companion.routes as companion_routes  # noqa: E402
 from companion.routes import mint_pairing_token, setup_companion_routes  # noqa: E402
 from core.middleware import require_admin  # noqa: E402
 
+if sys.modules.get("core.database") is _db:
+    _restore_db_stub()
+_endpoint_mod = sys.modules.get("src.endpoint_resolver")
+if _endpoint_mod is not None and not getattr(_endpoint_mod, "__dict__", {}).get("__file__"):
+    if _PREV_ENDPOINT_RESOLVER_PRESENT:
+        sys.modules["src.endpoint_resolver"] = _PREV_ENDPOINT_RESOLVER
+    else:
+        sys.modules.pop("src.endpoint_resolver", None)
+    _src_pkg = sys.modules.get("src")
+    if _src_pkg is not None and getattr(_src_pkg, "endpoint_resolver", None) is _endpoint_mod:
+        if _PREV_ENDPOINT_RESOLVER_PRESENT:
+            setattr(_src_pkg, "endpoint_resolver", _PREV_ENDPOINT_RESOLVER)
+        else:
+            delattr(_src_pkg, "endpoint_resolver")
+
 
 # --- token minting: shown once, hashed at rest -----------------------------
 
 def test_mint_token_returns_raw_once_and_stores_only_a_hash():
-    token_id, raw = P.mint_token("alice")
+    _install_db_stub()
+    try:
+        token_id, raw = P.mint_token("alice")
+    finally:
+        _restore_db_stub()
     assert raw.startswith("ody_")
     # The persisted row stores a bcrypt hash + prefix, never the plaintext.
     assert _CAPTURED["token_hash"] != raw
