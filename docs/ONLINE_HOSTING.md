@@ -10,4 +10,4 @@ These are the safer defaults for using Odysseus from a PC or phone.
 
 Do not expose first-run setup publicly. If you must bootstrap without local Mac access, set `ODYSSEUS_SETUP_TOKEN` to a long one-time random value and send it as the `X-Odysseus-Setup-Token` header, then remove it after setup.
 
-Private outbound integrations are blocked by default. Leave `ODYSSEUS_ALLOW_PRIVATE_INTEGRATION_URLS=false` unless you intentionally need a user-configured CalDAV/CardDAV URL on your LAN. Leave `ODYSSEUS_ALLOW_PRIVATE_MODEL_ENDPOINTS=false` unless an admin intentionally points embeddings at a local model server such as Ollama.
+Private CalDAV targets are blocked by default. Leave `ODYSSEUS_ALLOW_PRIVATE_CALDAV=0` unless you intentionally need a user-configured calendar URL on your LAN/VPN. For shared online deployments, keep `EMBEDDING_BLOCK_PRIVATE_IPS=true`; set it false only when an admin intentionally points embeddings at a local model server such as Ollama.

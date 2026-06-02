@@ -6,10 +6,9 @@ import shutil
 import logging
 import asyncio
 from pathlib import Path
-from fastapi import APIRouter, HTTPException, Form, Request
+from fastapi import APIRouter, HTTPException, Form, Depends
 from core.constants import BASE_DIR
 from core.middleware import require_admin
-from src.url_security import UnsafeURL, private_model_endpoints_allowed, validate_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -87,7 +86,7 @@ def _load_custom_endpoint() -> dict:
     """Load the saved custom embedding endpoint, if any."""
     try:
         if os.path.exists(_ENDPOINT_FILE):
-            return json.loads(Path(_ENDPOINT_FILE).read_text())
+            return json.loads(Path(_ENDPOINT_FILE).read_text(encoding="utf-8"))
     except Exception:
         pass
     return {}
@@ -95,11 +94,11 @@ def _load_custom_endpoint() -> dict:
 
 def _save_custom_endpoint(data: dict):
     Path(_ENDPOINT_FILE).parent.mkdir(parents=True, exist_ok=True)
-    Path(_ENDPOINT_FILE).write_text(json.dumps(data, indent=2))
+    Path(_ENDPOINT_FILE).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 def setup_embedding_routes():
-    router = APIRouter(prefix="/api/embeddings")
+    router = APIRouter(prefix="/api/embeddings", dependencies=[Depends(require_admin)])
 
     @router.get("/models")
     def list_models():
@@ -139,9 +138,8 @@ def setup_embedding_routes():
         return result
 
     @router.post("/models/{model_name:path}/download")
-    async def download_model(model_name: str, request: Request):
+    async def download_model(model_name: str):
         """Download a fastembed model. Returns when complete."""
-        require_admin(request)
         try:
             from fastembed import TextEmbedding
         except ImportError:
@@ -162,7 +160,7 @@ def setup_embedding_routes():
         _downloading[model_name] = True
         try:
             # Run in thread to not block the event loop
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             cache = _cache_dir()
             await loop.run_in_executor(
                 None,
@@ -197,9 +195,8 @@ def setup_embedding_routes():
         }
 
     @router.delete("/models/{model_name:path}")
-    def delete_model(model_name: str, request: Request):
+    def delete_model(model_name: str):
         """Delete a cached model."""
-        require_admin(request)
         if model_name == _active_model():
             raise HTTPException(400, "Cannot delete the active embedding model")
 
@@ -239,16 +236,23 @@ def setup_embedding_routes():
         }
 
     @router.post("/endpoint")
-    def set_endpoint(request: Request, url: str = Form(...), model: str = Form("")):
+    def set_endpoint(url: str = Form(...), model: str = Form("")):
         """Save a custom embedding endpoint URL."""
-        require_admin(request)
-        try:
-            url = validate_http_url(
-                url,
-                allow_private=private_model_endpoints_allowed(),
-            )
-        except UnsafeURL as exc:
-            raise HTTPException(400, str(exc))
+        url = url.strip()
+        if not url:
+            raise HTTPException(400, "URL is required")
+
+        # SSRF hardening: validate the user-supplied URL before any outbound
+        # request. Local-first means loopback/LAN endpoints are allowed by
+        # default; non-HTTP(S) schemes and the cloud metadata range are always
+        # rejected. Set EMBEDDING_BLOCK_PRIVATE_IPS=true for full lockdown.
+        from src.url_safety import check_outbound_url
+        ok, reason = check_outbound_url(
+            url,
+            block_private=os.getenv("EMBEDDING_BLOCK_PRIVATE_IPS", "false").lower() == "true",
+        )
+        if not ok:
+            raise HTTPException(400, f"Rejected endpoint URL: {reason}")
 
         # Quick health check
         try:
@@ -295,9 +299,8 @@ def setup_embedding_routes():
         return {"success": True, "url": url, "model": model}
 
     @router.delete("/endpoint")
-    def clear_endpoint(request: Request):
+    def clear_endpoint():
         """Clear the custom endpoint and revert to local fastembed."""
-        require_admin(request)
         if os.path.exists(_ENDPOINT_FILE):
             os.remove(_ENDPOINT_FILE)
 
